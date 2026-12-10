@@ -1,18 +1,21 @@
+import asyncio
+import ctypes
 import json
 import math
 import os
 import random
+import sys
 from collections import deque
 import numpy as np
 import pygame
-import ctypes
-import os
 
 os.environ["SDL_VIDEO_CENTERED"] = "1"
-try:
-    ctypes.windll.user32.SetProcessDPIAware()
-except Exception:
-    pass
+if sys.platform == "win32":
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
 # ==========================================
 # 1. 視窗、路徑與 14 張卡片設定
 # ==========================================
@@ -170,8 +173,11 @@ class PlayerProfile:
             "active_slot": self.active_slot,
             "decks": self.decks,
         }
-        with open(SAVE_PATH, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        try:
+            with open(SAVE_PATH, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
 
     def load(self):
         if not os.path.exists(SAVE_PATH):
@@ -562,10 +568,8 @@ class ClashEnv:
             bx = LEFT_BRIDGE_X if abs(u.x - LEFT_BRIDGE_X) < abs(u.x - RIGHT_BRIDGE_X) else RIGHT_BRIDGE_X
             river_top = RIVER_Y - 15 - u.radius
             river_bot = RIVER_Y + 15 + u.radius
-            # 已經在橋面中段時，用護欄限制左右不掉進水裡
             if RIVER_Y - 16 < u.y < RIVER_Y + 16:
                 u.x = max(bx - half_bw, min(bx + half_bw, u.x))
-            # 在河岸邊緣且不在橋寬範圍內時，擋在岸上
             elif river_top < u.y < river_bot and abs(u.x - bx) > half_bw:
                 u.y = river_top if u.y < RIVER_Y else river_bot
 
@@ -585,7 +589,6 @@ class ClashEnv:
             if not p.alive:
                 continue
             if p.is_log:
-                # 滾木直線滾動並持續碾壓地面敵軍
                 dy = p.ty - p.y
                 step_d = p.speed * dt
                 if abs(dy) <= step_d:
@@ -598,7 +601,7 @@ class ClashEnv:
                         if abs(u.x - p.x) <= p.splash and abs(u.y - p.y) <= 18 + u.radius:
                             p.hit_ids.add(id(u))
                             self._damage_entity(p.team, u, p.dmg, is_spell=True)
-                            u.y += (-16 if p.team == 0 else 16)  # 擊退效果
+                            u.y += (-16 if p.team == 0 else 16)
                 for t in self.get_towers(enemy_team):
                     if t.alive and id(t) not in p.hit_ids:
                         if abs(t.x - p.x) <= p.splash and abs(t.y - p.y) <= 20 + t.radius:
@@ -872,12 +875,15 @@ class DQNAgent:
             self.target_net.copy_from(self.net)
 
     def save(self):
-        np.savez(
-            MODEL_PATH, **self.net.params,
-            epsilon=np.array([self.epsilon]),
-            episodes=np.array([self.episodes_trained]),
-            rewards=np.array(self.reward_history[-120:], dtype=np.float32),
-        )
+        try:
+            np.savez(
+                MODEL_PATH, **self.net.params,
+                epsilon=np.array([self.epsilon]),
+                episodes=np.array([self.episodes_trained]),
+                rewards=np.array(self.reward_history[-120:], dtype=np.float32),
+            )
+        except Exception:
+            pass
 
     def load(self):
         if os.path.exists(MODEL_PATH):
@@ -897,6 +903,11 @@ class DQNAgent:
 # 5. 皇室戰爭風格 UI 與角色繪製元件
 # ==========================================
 def get_font(size, bold=False):
+    for fname in ["font.ttf", "NotoSansTC-Regular.ttf", "kaiu.ttf", "msjh.ttc"]:
+        if os.path.exists(fname):
+            font = pygame.font.Font(fname, size)
+            font.set_bold(bold)
+            return font
     for name in ["microsoftjhenghei", "simhei", "pingfangtc", "notosanscjk", "arial"]:
         path = pygame.font.match_font(name, bold=bold)
         if path:
@@ -904,7 +915,6 @@ def get_font(size, bold=False):
     return pygame.font.SysFont(None, size, bold=bold)
 
 def draw_glossy_button(surf, rect, top_col, bot_col, border_col, text="", font=None, text_col=(255, 255, 255)):
-    # 陰影底座
     shadow = rect.move(0, 4)
     pygame.draw.rect(surf, border_col, shadow, border_radius=12)
     pygame.draw.rect(surf, bot_col, rect, border_radius=12)
@@ -940,7 +950,7 @@ def draw_unit_sprite(surf, card_id, cx, cy, r, team_col, scale=1.0, tick=0):
     if card_id == "megaknight":
         pygame.draw.circle(surf, (58, 52, 72), (cx, cy), r)
         pygame.draw.rect(surf, (105, 100, 125), (cx - r + 2, cy - r + 2, (r - 2) * 2, r), border_radius=4)
-        pygame.draw.circle(surf, (45, 45, 55), (cx - r + 1, cy + 5), max(4, r // 2))  # 釘錘手
+        pygame.draw.circle(surf, (45, 45, 55), (cx - r + 1, cy + 5), max(4, r // 2))
         pygame.draw.circle(surf, (45, 45, 55), (cx + r - 1, cy + 5), max(4, r // 2))
         pygame.draw.line(surf, (255, 95, 235), (cx - 5, cy - 2), (cx + 5, cy - 2), 3)
         pygame.draw.circle(surf, team_col, (cx, cy), r, 3)
@@ -1008,20 +1018,15 @@ def draw_card_tile(surf, rect, card, fonts, selected=False, affordable=True, tic
     bg = (48, 58, 86) if affordable else (36, 38, 48)
     border = (255, 235, 90) if selected else (r_main if affordable else (75, 78, 92))
 
-    # 外框與傳奇炫光
     pygame.draw.rect(surf, r_dark, rect.move(0, 3), border_radius=10)
     pygame.draw.rect(surf, bg, rect, border_radius=10)
     inner = pygame.Rect(rect.x + 4, rect.y + 4, rect.w - 8, rect.h - 32)
     pygame.draw.rect(surf, (32, 40, 64), inner, border_radius=7)
     pygame.draw.rect(surf, border, rect, 3 if selected else 2, border_radius=10)
 
-    # 卡片角色圖示
     draw_unit_sprite(surf, card["id"], rect.centerx, rect.y + 40, 16, r_main, 1.0, tick)
-
-    # 費用水滴
     draw_elixir_drop(surf, rect.x + 12, rect.y + 13, 10, card["cost"], font_sm)
 
-    # 名稱與簡述
     name_col = (255, 255, 255) if affordable else (140, 145, 160)
     n_txt = font_sm.render(card["name"], True, name_col)
     surf.blit(n_txt, (rect.centerx - n_txt.get_width() // 2, rect.bottom - 30))
@@ -1047,7 +1052,7 @@ class GameApp:
         self.agent = DQNAgent()
         self.env = ClashEnv(self.profile.current_deck)
 
-        self.screen_mode = "lobby"  # "deck", "lobby", "ai_lab", "play", "watch", "training"
+        self.screen_mode = "lobby"  # "deck", "lobby", "ai_lab", "play", "watch"
         self.selected_hand_slot = None
         self.dragging_card = False
         self.selected_collection_card = None
@@ -1056,6 +1061,7 @@ class GameApp:
         self.last_ai_action_text = "觀察中"
         self.match_reward_claimed = False
         self.tick = 0
+        self._quit_requested = False
 
     def draw_royal_bg(self):
         self.screen.fill((22, 42, 86))
@@ -1104,7 +1110,6 @@ class GameApp:
         self.draw_royal_bg()
         self.draw_top_bar()
 
-        # 玩家橫幅
         banner = pygame.Rect(16, 54, 240, 68)
         pygame.draw.rect(self.screen, (225, 135, 35), banner, border_radius=12)
         pygame.draw.rect(self.screen, (255, 210, 95), banner, 2, border_radius=12)
@@ -1112,23 +1117,19 @@ class GameApp:
         self.screen.blit(self.font_md.render("指揮官 Eric", True, (255, 255, 255)), (76, 65))
         self.screen.blit(self.font_sm.render(f"牌組 #{self.profile.active_slot + 1} | 均費 {self.profile.avg_elixir():.1f}", True, (255, 240, 195)), (76, 92))
 
-        # AI 狀態通行證小卡
         pass_rect = pygame.Rect(268, 54, 176, 68)
         pygame.draw.rect(self.screen, (195, 145, 30), pass_rect, border_radius=12)
         pygame.draw.rect(self.screen, (255, 230, 120), pass_rect, 2, border_radius=12)
         self.screen.blit(self.font_sm.render("DQN 強化學習 AI", True, (255, 250, 220)), (284, 65))
         self.screen.blit(self.font_sm.render(f"探索率 ε: {self.agent.epsilon:.2f}", True, (255, 255, 255)), (284, 90))
 
-        # 中央立體競技場小島
         island_cx, island_cy = WIDTH // 2, 285
         pygame.draw.ellipse(self.screen, (15, 25, 55), (island_cx - 135, island_cy + 65, 270, 58))
         pygame.draw.rect(self.screen, (68, 56, 48), (island_cx - 120, island_cy - 55, 240, 150), border_radius=24)
         pygame.draw.rect(self.screen, (95, 170, 72), (island_cx - 110, island_cy - 68, 220, 138), border_radius=20)
-        # 迷你河流與雙橋
         pygame.draw.rect(self.screen, (55, 155, 225), (island_cx - 110, island_cy - 8, 220, 18))
         pygame.draw.rect(self.screen, (150, 100, 55), (island_cx - 75, island_cy - 12, 34, 26), border_radius=4)
         pygame.draw.rect(self.screen, (150, 100, 55), (island_cx + 41, island_cy - 12, 34, 26), border_radius=4)
-        # 迷你紅藍城堡
         pygame.draw.rect(self.screen, (220, 60, 60), (island_cx - 22, island_cy - 54, 44, 30), border_radius=6)
         draw_crown(self.screen, island_cx, island_cy - 40, 7)
         pygame.draw.rect(self.screen, (50, 130, 230), (island_cx - 22, island_cy + 24, 44, 30), border_radius=6)
@@ -1137,7 +1138,6 @@ class GameApp:
         arena_lbl = self.font_md.render("皇室訓練競技場", True, (255, 235, 165))
         self.screen.blit(arena_lbl, (WIDTH // 2 - arena_lbl.get_width() // 2, 405))
 
-        # 底部金色「對戰」按鈕組
         panel = pygame.Rect(20, 495, WIDTH - 40, 118)
         pygame.draw.rect(self.screen, (180, 45, 45), panel, border_radius=20)
         pygame.draw.rect(self.screen, (255, 195, 70), panel, 3, border_radius=20)
@@ -1163,7 +1163,6 @@ class GameApp:
         self.draw_royal_bg()
         self.draw_top_bar()
 
-        # 牌組編號 1~5 切換列
         pygame.draw.rect(self.screen, (195, 70, 45), (0, TOP_BAR_H, WIDTH, 44))
         self.deck_slot_rects = []
         for s in range(5):
@@ -1176,12 +1175,10 @@ class GameApp:
             t = self.font_md.render(str(s + 1), True, (45, 25, 5) if active else (255, 230, 195))
             self.screen.blit(t, (r.centerx - t.get_width() // 2, r.centery - t.get_height() // 2))
 
-        # 隨機配牌按鈕
         self.btn_rand_deck = pygame.Rect(344, TOP_BAR_H + 6, 100, 32)
         draw_glossy_button(self.screen, self.btn_rand_deck, (130, 105, 235), (88, 65, 185), (50, 35, 115),
                            "隨機配牌", self.font_sm)
 
-        # 當前 8 張牌組 (2x4)
         self.deck_card_rects = []
         cw, ch, gap = 98, 108, 10
         start_x = (WIDTH - (cw * 4 + gap * 3)) // 2
@@ -1193,7 +1190,6 @@ class GameApp:
             draw_card_tile(self.screen, rect, CARDS[c_idx], (self.font_xs, self.font_sm),
                            selected=highlight, tick=self.tick)
 
-        # 平均聖水列
         avg_y = 326
         pygame.draw.rect(self.screen, (26, 36, 68), (18, avg_y, WIDTH - 36, 36), border_radius=10)
         draw_elixir_drop(self.screen, 42, avg_y + 18, 10, "", self.font_xs)
@@ -1203,7 +1199,6 @@ class GameApp:
         h_txt = self.font_sm.render(hint, True, h_col)
         self.screen.blit(h_txt, (WIDTH - 28 - h_txt.get_width(), avg_y + 10))
 
-        # 下方卡片收藏 (剩餘 6 張)
         self.collection_rects = []
         unused = [i for i in range(len(CARDS)) if i not in self.profile.current_deck]
         for idx, c_idx in enumerate(unused):
@@ -1224,7 +1219,6 @@ class GameApp:
         title = self.font_lg.render("DQN 強化學習訓練室", True, (255, 220, 85))
         self.screen.blit(title, (WIDTH // 2 - title.get_width() // 2, 62))
 
-        # 數據卡
         card = pygame.Rect(24, 108, WIDTH - 48, 110)
         pygame.draw.rect(self.screen, (28, 44, 82), card, border_radius=14)
         pygame.draw.rect(self.screen, (80, 125, 195), card, 2, border_radius=14)
@@ -1236,7 +1230,6 @@ class GameApp:
         for i, line in enumerate(lines):
             self.screen.blit(self.font_sm.render(line, True, (225, 235, 250)), (40, 124 + i * 28))
 
-        # 學習曲線折線圖
         chart = pygame.Rect(24, 234, WIDTH - 48, 175)
         pygame.draw.rect(self.screen, (18, 28, 54), chart, border_radius=14)
         pygame.draw.rect(self.screen, (65, 100, 165), chart, 2, border_radius=14)
@@ -1255,7 +1248,6 @@ class GameApp:
             empty = self.font_sm.render("尚未有訓練紀錄，請點下方開始訓練！", True, (150, 165, 190))
             self.screen.blit(empty, (chart.centerx - empty.get_width() // 2, chart.centery))
 
-        # 訓練按鈕
         self.btn_train_50 = pygame.Rect(24, 434, WIDTH - 48, 58)
         draw_glossy_button(self.screen, self.btn_train_50, (255, 165, 55), (215, 105, 25), (125, 55, 10),
                            "極速訓練 AI (50 場)", self.font_md)
@@ -1289,7 +1281,6 @@ class GameApp:
         pygame.draw.rect(self.screen, path_col, (LEFT_BRIDGE_X + ox, 82 + oy, RIGHT_BRIDGE_X - LEFT_BRIDGE_X, 20))
         pygame.draw.rect(self.screen, path_col, (LEFT_BRIDGE_X + ox, 508 + oy, RIGHT_BRIDGE_X - LEFT_BRIDGE_X, 20))
 
-        # 河流與雙橋
         pygame.draw.rect(self.screen, (45, 135, 205), (ox, RIVER_Y - 15 + oy, WIDTH, 30))
         pygame.draw.rect(self.screen, (75, 165, 225), (ox, RIVER_Y - 11 + oy, WIDTH, 22))
         for i in range(6):
@@ -1305,7 +1296,6 @@ class GameApp:
 
         pygame.draw.rect(self.screen, (95, 92, 88), (ox, ARENA_TOP + oy, WIDTH, ARENA_BOTTOM - ARENA_TOP), 6)
 
-        # 紅色禁放區提示
         if self.screen_mode == "play" and self.selected_hand_slot is not None:
             card = CARDS[self.env.hands[0][self.selected_hand_slot]]
             if card["type"] != "spell" or card["id"] == "log":
@@ -1318,7 +1308,6 @@ class GameApp:
                     pygame.draw.rect(zone, (0, 0, 0, 0), (WIDTH // 2, 190 - ARENA_TOP, WIDTH // 2, RIVER_Y - 190 + 18))
                 self.screen.blit(zone, (0, ARENA_TOP))
 
-        # 城堡防禦塔
         for t in self.env.towers:
             tx, ty, r = int(t.x + ox), int(t.y + oy), t.radius
             if not t.alive:
@@ -1373,7 +1362,6 @@ class GameApp:
                     r = card["splash"] if card["type"] == "spell" else 20
                     pygame.draw.circle(self.screen, c_preview, (mx, my), r, 2)
 
-        # 右側皇冠比分
         c0, c1 = self.env.get_crowns(0), self.env.get_crowns(1)
         pygame.draw.rect(self.screen, (25, 28, 38), (WIDTH - 40, RIVER_Y - 44, 36, 88), border_radius=8)
         draw_crown(self.screen, WIDTH - 22, RIVER_Y - 26, 7, (235, 80, 80))
@@ -1403,7 +1391,6 @@ class GameApp:
         pygame.draw.rect(self.screen, (30, 36, 52), (0, ARENA_BOTTOM, WIDTH, HEIGHT - ARENA_BOTTOM))
         pygame.draw.line(self.screen, (85, 100, 135), (0, ARENA_BOTTOM), (WIDTH, ARENA_BOTTOM), 2)
 
-        # 聖水條
         ex_x, ex_y, ex_w, ex_h = 12, ARENA_BOTTOM + 8, WIDTH - 24, 22
         pygame.draw.rect(self.screen, (48, 35, 62), (ex_x, ex_y, ex_w, ex_h), border_radius=8)
         pygame.draw.rect(self.screen, (205, 58, 225), (ex_x, ex_y, int(ex_w * self.env.elixir[0] / 10.0), ex_h), border_radius=8)
@@ -1413,7 +1400,6 @@ class GameApp:
         ex_txt = self.font_sm.render(f"聖水 {int(self.env.elixir[0])} / 10", True, (255, 255, 255))
         self.screen.blit(ex_txt, (WIDTH // 2 - ex_txt.get_width() // 2, ex_y + 3))
 
-        # Next 預覽格
         next_card = CARDS[self.env.queues[0][0]]
         nx, ny = 8, ARENA_BOTTOM + 44
         pygame.draw.rect(self.screen, (45, 52, 72), (nx, ny, 50, 98), border_radius=8)
@@ -1422,7 +1408,6 @@ class GameApp:
         draw_unit_sprite(self.screen, next_card["id"], nx + 25, ny + 48, 12, (120, 170, 235), 0.9, self.tick)
         self.screen.blit(self.font_xs.render(next_card["name"][:2], True, (220, 225, 235)), (nx + 11, ny + 74))
 
-        # 4 張手牌
         cw, ch, gap, start_x = 92, 112, 7, 65
         self.hand_rects = []
         for i in range(4):
@@ -1457,15 +1442,19 @@ class GameApp:
             self.screen.blit(t1, (WIDTH // 2 - t1.get_width() // 2, HEIGHT // 2 - 40))
             self.screen.blit(t2, (WIDTH // 2 - t2.get_width() // 2, HEIGHT // 2 + 12))
 
-    def run_fast_training(self, episodes=50):
+    async def run_fast_training(self, episodes=50):
         wins = 0
         recent = deque(maxlen=20)
         for ep in range(1, episodes + 1):
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
-                    self.agent.save(); pygame.quit(); raise SystemExit
+                    self.agent.save()
+                    self._quit_requested = True
+                    return
                 if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                    self.agent.save(); self.screen_mode = "ai_lab"; return
+                    self.agent.save()
+                    self.screen_mode = "ai_lab"
+                    return
 
             sim = ClashEnv(self.profile.current_deck, random.sample(range(len(CARDS)), 8))
             ep_reward = 0.0
@@ -1510,6 +1499,7 @@ class GameApp:
             pygame.draw.rect(self.screen, (35, 48, 82), (45, 382, WIDTH - 90, 20), border_radius=8)
             pygame.draw.rect(self.screen, (95, 225, 130), (45, 382, int((WIDTH - 90) * ep / episodes), 20), border_radius=8)
             pygame.display.flip()
+            await asyncio.sleep(0)
 
         self.agent.save()
         self.screen_mode = "ai_lab"
@@ -1528,10 +1518,11 @@ class GameApp:
         mode = ["左防", "右防", "進攻"][(action - 1) // 4]
         return f"{mode}({CARDS[self.env.hands[1][slot]]['name']})"
 
-    def run(self):
+    async def run(self):
+        self._quit_requested = False
         running = True
         while running:
-            dt = self.clock.tick(FPS) / 1000.0
+            dt = min(self.clock.tick(FPS) / 1000.0, 0.05)
             self.tick += 1
 
             for event in pygame.event.get():
@@ -1541,7 +1532,6 @@ class GameApp:
                 elif self.screen_mode in ("lobby", "deck", "ai_lab"):
                     if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                         pos = event.pos
-                        # 底部導覽列切換
                         for r, target in getattr(self, "nav_rects", []):
                             if r.collidepoint(pos):
                                 self.screen_mode = target
@@ -1574,9 +1564,9 @@ class GameApp:
 
                         elif self.screen_mode == "ai_lab":
                             if self.btn_train_50.collidepoint(pos):
-                                self.run_fast_training(50)
+                                await self.run_fast_training(50)
                             elif self.btn_train_150.collidepoint(pos):
-                                self.run_fast_training(150)
+                                await self.run_fast_training(150)
                             elif self.btn_reset_ai.collidepoint(pos):
                                 if os.path.exists(MODEL_PATH):
                                     os.remove(MODEL_PATH)
@@ -1612,6 +1602,9 @@ class GameApp:
                                     self.selected_hand_slot = None
                         self.dragging_card = False
 
+            if self._quit_requested:
+                break
+
             if self.screen_mode == "lobby":
                 self.draw_lobby()
             elif self.screen_mode == "deck":
@@ -1638,7 +1631,11 @@ class GameApp:
                 self.draw_battle_hud()
 
             pygame.display.flip()
+            await asyncio.sleep(0)
         pygame.quit()
 
+async def main():
+    await GameApp().run()
+
 if __name__ == "__main__":
-    GameApp().run()
+    asyncio.run(main())
